@@ -6,4 +6,5 @@
 //! name, its menu wording, its releases page) as a value, so an app keeps
 //! only a few lines of its own.
 
+pub mod relocate;
 pub mod update;

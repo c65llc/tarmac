@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 C65 LLC
 #
-# The desktop shell code the three uijig apps share: today the updater
-# (src/update.rs). The Tauri crates are the versions all three apps pin;
+# The desktop shell code the three uijig apps share: the updater
+# (src/update.rs) and where the app runs, with moving it to Applications
+# on macOS (src/relocate.rs). The Tauri crates are the versions all three apps pin;
 # they are caret requirements here, not exact pins, so each app's own exact
 # pin and Cargo.lock decide what is built and an app can move to a newer
 # patch on its own. Raise the minimum here when the code needs a newer one.
@@ -18,3 +19,4 @@ rust-version = "1.90"
 tauri = "2.12.7"
 tauri-plugin-dialog = "2.8.4"
 tauri-plugin-updater = "2.14.1"
+dirs = "7.0.0"
