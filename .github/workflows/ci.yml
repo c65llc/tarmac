@@ -70,6 +70,11 @@ jobs:
     if: always()
     needs: [rust]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    timeout-minutes: 5
     steps:
       - name: Every job passed
         env:
@@ -77,3 +82,11 @@ jobs:
         run: |
           echo "rust: $RESULTS"
           test "$RESULTS" = success
+
+      - name: Require current-head automated review
+        if: github.event_name == 'pull_request'
+        uses: c65llc/coding-standards/.github/actions/review-gate@11d4703010da55a5d4bf6d9279d10fbbcb359d32
+        with:
+          token: ${{ github.token }}
+          pull-request: ${{ github.event.pull_request.number }}
+          head-sha: ${{ github.event.pull_request.head.sha }}
