@@ -3659,6 +3659,8 @@ name = "tarmac-desktop"
 version = "0.0.0"
 dependencies = [
  "dirs",
+ "serde",
+ "serde_json",
  "tauri",
  "tauri-plugin-dialog",
  "tauri-plugin-updater",
