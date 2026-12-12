@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 C65 LLC
+#
+# Tarmac's Rust: crates the uijig desktop apps (Starboard, Gantry, Airframe)
+# share. Each app depends on a crate by git commit (Cargo.toml `git` and
+# `rev`), so nothing here is published or tagged. Cargo.lock is committed so
+# this workspace's own CI is reproducible; the apps resolve with their own.
+[workspace]
+resolver = "2"
+members = ["tarmac-desktop"]

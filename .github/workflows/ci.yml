@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 C65 LLC
+#
+# CI. The rust job checks the shared crates in rust/ with rustfmt, clippy
+# (warnings as errors) and their tests on Linux, macOS and Windows, the
+# platforms the desktop apps ship on. Actions are pinned to a full commit
+# SHA. `CI Gate` is the one job to mark as a required status check.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Tauri's Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: Rust 1.99.0, with clippy and rustfmt
+        run: |
+          rustup toolchain install 1.99.0 --profile minimal --component clippy,rustfmt
+          rustup default 1.99.0
+      - name: The week, for the cache key
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      - name: Cache cargo's registry and the target dir
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            rust/target/
+          key: rust-${{ runner.os }}-1.99.0-${{ hashFiles('rust/Cargo.lock') }}-${{ steps.week.outputs.week }}
+          restore-keys: |
+            rust-${{ runner.os }}-1.99.0-${{ hashFiles('rust/Cargo.lock') }}-
+      - name: rustfmt
+        run: cargo fmt --check
+      - name: Clippy, warnings as errors
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --locked
+
+  gate:
+    name: CI Gate
+    if: always()
+    needs: [rust]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ needs.rust.result }}
+        run: |
+          echo "rust: $RESULTS"
+          test "$RESULTS" = success
