@@ -18,7 +18,8 @@
 //!   value other than `0` in the environment the app started from: denied,
 //!   and the switch is locked, since the app cannot unset its own parent's
 //!   environment.
-//! - A settings file the app cannot read or parse: denied, with the cause
+//! - A settings file the app cannot read or parse, or whose `denyGit` is
+//!   not true or false: denied, with the cause
 //!   kept so Settings can show it. Failing open would run git for a user who
 //!   turned it off.
 //! - Otherwise the file's `denyGit`, false when the file or key is missing.
@@ -100,8 +101,16 @@ impl GitAccess {
 
     /// from_parts is load with the environment's answer given, for tests.
     pub fn from_parts(app: App, file: PathBuf, forced: bool) -> Self {
-        let (denied, problem) = match read(&file) {
-            Ok(keys) => (keys.get(KEY).and_then(Value::as_bool).unwrap_or(false), None),
+        let read = read(&file).and_then(|keys| match keys.get(KEY) {
+            None => Ok(false),
+            Some(Value::Bool(denied)) => Ok(*denied),
+            Some(other) => Err(format!(
+                "{KEY} in {} is {other}, not true or false",
+                file.display()
+            )),
+        });
+        let (denied, problem) = match read {
+            Ok(denied) => (denied, None),
             Err(cause) => (true, Some(format!("Git access is off because {cause}. Fix or delete that file, then change the setting to save it again."))),
         };
         let locked = forced.then(|| {
@@ -301,6 +310,26 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<Value>(&fs::read_to_string(&file).unwrap()).unwrap(),
             serde_json::json!({"denyGit": false})
+        );
+    }
+
+    #[test]
+    fn a_deny_git_that_is_not_a_boolean_denies() {
+        let d = dir();
+        let file = d.join("settings.json");
+        fs::write(&file, r#"{"denyGit": "false", "other": 1}"#).unwrap();
+        let g = GitAccess::from_parts(APP, file.clone(), false);
+        let s = g.state();
+        assert!(s.denied);
+        assert!(
+            s.problem.as_deref().unwrap().contains("not true or false"),
+            "{s:?}"
+        );
+        assert!(g.check("Fetch base").is_err());
+        assert!(!g.set(false).unwrap().denied);
+        assert_eq!(
+            serde_json::from_str::<Value>(&fs::read_to_string(&file).unwrap()).unwrap(),
+            serde_json::json!({"denyGit": false, "other": 1})
         );
     }
 
