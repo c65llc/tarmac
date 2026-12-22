@@ -23,7 +23,10 @@
 //! Windows and Linux have the same File, Edit, View and Project, with
 //! Settings… and Quit at the end of File, no ‹App› menu, a Window menu only
 //! on Windows (GTK has no window items), and Check for Updates…, Install
-//! Command Line Tools… and About ‹App› at the end of Help.
+//! Command Line Tools… and About ‹App› at the end of Help. GTK has no Quit,
+//! Undo or Redo of its own either, and shows them always greyed out: there
+//! Quit is the menu's (ID_QUIT), and Undo and Redo are shown only when they
+//! are the app's own (App::own_undo). The page's own keys undo text.
 //!
 //! The page owns its commands: it sends the list (`set_commands`, through a
 //! Tauri command of the app's) whenever the list changes, and a command
@@ -67,6 +70,8 @@ pub const ID_OPEN_FOLDER: &str = "open-folder";
 pub const ID_OPEN_RECENT: &str = "open-recent";
 pub const ID_NO_RECENT: &str = "no-recent";
 pub const ID_CLOSE_PROJECT: &str = "close-project";
+/// Quit where the OS has no Quit item for a menu: on Linux.
+pub const ID_QUIT: &str = "app-quit";
 pub const ID_UNDO: &str = "edit-undo";
 pub const ID_REDO: &str = "edit-redo";
 const ID_RECENT: &str = "recent:";
@@ -361,7 +366,11 @@ pub fn layout(app: &App, os: &str, recents: &[Recent], commands: &[Command]) -> 
     let mut file = vec![open, page_entries(commands, Group::File), close];
     if !mac {
         file.push(page_entries(commands, Group::App));
-        file.push(vec![Entry::Native(Native::Quit)]);
+        file.push(vec![if os == "linux" {
+            item(ID_QUIT, "Quit", Some("CmdOrCtrl+Q"))
+        } else {
+            Entry::Native(Native::Quit)
+        }]);
     }
     tops.push(Top {
         title: "File".to_string(),
@@ -378,6 +387,8 @@ pub fn layout(app: &App, os: &str, recents: &[Recent], commands: &[Command]) -> 
             item(ID_UNDO, "Undo", Some("CmdOrCtrl+Z")),
             item(ID_REDO, "Redo", Some(redo)),
         ]
+    } else if os == "linux" {
+        Vec::new()
     } else {
         vec![Entry::Native(Native::Undo), Entry::Native(Native::Redo)]
     };
@@ -448,6 +459,8 @@ pub fn layout(app: &App, os: &str, recents: &[Recent], commands: &[Command]) -> 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Own(Own),
+    /// Close the window, which ends the app as closing it by its button does.
+    Quit,
     /// Send the page this event, with no payload.
     Event(&'static str),
     Open(MenuOpen),
@@ -461,6 +474,7 @@ pub fn action(app: &App, id: &str) -> Option<Action> {
     Some(match id {
         ID_CHECK => Action::Own(Own::CheckForUpdates),
         ID_INSTALL_CLI => Action::Own(Own::InstallCommandLineTools),
+        ID_QUIT => Action::Quit,
         ID_CLOSE_PROJECT => Action::Event(MENU_CLOSE),
         ID_UNDO => Action::Event(MENU_UNDO),
         ID_REDO => Action::Event(MENU_REDO),
@@ -542,7 +556,11 @@ fn native<R: Runtime>(
     match n {
         Native::About => {
             let version = handle.package_info().version.to_string();
-            PredefinedMenuItem::about(handle, None, Some(about_metadata(app, &version)))
+            PredefinedMenuItem::about(
+                handle,
+                Some(&format!("About {}", app.name)),
+                Some(about_metadata(app, &version)),
+            )
         }
         Native::Services => PredefinedMenuItem::services(handle, None),
         Native::Hide => PredefinedMenuItem::hide(handle, None),
@@ -675,6 +693,13 @@ pub fn on_event<R: Runtime>(handle: &AppHandle<R>, app: &App, id: &str) -> Optio
         Action::Own(own) => return Some(own),
         Action::Link(url) => {
             open_link(url);
+            return None;
+        }
+        Action::Quit => {
+            let closed = handle.get_webview_window(MAIN_WINDOW).map(|w| w.close());
+            if !matches!(closed, Some(Ok(()))) {
+                handle.exit(0);
+            }
             return None;
         }
         Action::Event(event) => handle.emit_to(MAIN_WINDOW, event, ()),
@@ -830,7 +855,8 @@ mod tests {
             if os == "windows" {
                 file.push("CloseWindow");
             }
-            file.extend([ID_CLOSE_PROJECT, "-", "command:settings", "-", "Quit"]);
+            let quit = if os == "windows" { "Quit" } else { ID_QUIT };
+            file.extend([ID_CLOSE_PROJECT, "-", "command:settings", "-", quit]);
             assert_eq!(ids(top(&tops, "File")), file, "{os}");
             assert_eq!(
                 ids(top(&tops, "Help")),
@@ -848,6 +874,22 @@ mod tests {
                 "{os}"
             );
             assert_eq!(ids(top(&tops, "View")), ["command:view-1"], "{os}");
+        }
+    }
+
+    #[test]
+    fn linux_shows_no_item_gtk_would_grey_out_for_good() {
+        let tops = layout(&APP, "linux", &[], &all());
+        assert_eq!(
+            ids(top(&tops, "Edit")),
+            ["Cut", "Copy", "Paste", "SelectAll", "-", "command:find"]
+        );
+        let quit = top(&tops, "File").last();
+        assert_eq!(quit, Some(&item(ID_QUIT, "Quit", Some("CmdOrCtrl+Q"))));
+        assert_eq!(action(&APP, ID_QUIT), Some(Action::Quit));
+        for os in ["macos", "windows"] {
+            let tops = layout(&APP, os, &[], &all());
+            assert_eq!(ids(top(&tops, "Edit"))[..2], ["Undo", "Redo"], "{os}");
         }
     }
 
