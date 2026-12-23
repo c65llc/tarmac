@@ -32,6 +32,8 @@ use sha1::{Digest, Sha1};
 const MAX_INDEX: u64 = 64 * 1024 * 1024;
 /// The largest of git's small files read (HEAD, a ref, a worktree's pointer).
 const MAX_POINTER: u64 = 4096;
+/// The largest git config read for where a submodule is checked out.
+const MAX_CONFIG: u64 = 1024 * 1024;
 /// The largest packed-refs read.
 const MAX_REFS: u64 = 16 * 1024 * 1024;
 /// The most versions listed, and the largest one read.
@@ -103,10 +105,49 @@ fn read_line(path: &Path) -> Option<String> {
     Some(text.trim().to_string())
 }
 
+/// worktree is the core.worktree a git config file gives, as git writes it.
+fn worktree(config: &str) -> Option<String> {
+    let mut is_core = false;
+    let mut named = None;
+    for line in config.lines().map(str::trim) {
+        if line.starts_with('[') {
+            is_core = line.eq_ignore_ascii_case("[core]");
+        } else if let Some((key, value)) = line.split_once('=').filter(|_| is_core) {
+            if key.trim().eq_ignore_ascii_case("worktree") {
+                named = Some(value.trim());
+            }
+        }
+    }
+    let named = named?;
+    let Some(quoted) = named.strip_prefix('"').and_then(|n| n.strip_suffix('"')) else {
+        return Some(named.to_string());
+    };
+    Some(quoted.replace("\\\"", "\"").replace("\\\\", "\\"))
+}
+
+/// names_back reports whether git, the folder top's `.git` file names, is
+/// top's: a linked worktree's holds a file that names that `.git`, and a
+/// submodule's config names top itself.
+fn names_back(git: &Path, top: &Path) -> bool {
+    let is_same = |a: &Path, b: &Path| match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    };
+    if let Some(back) = read_line(&git.join("gitdir")) {
+        return is_same(&git.join(back), &top.join(".git"));
+    }
+    // config.worktree has it once a submodule is given a sparse checkout.
+    ["config.worktree", "config"].iter().any(|file| {
+        read_whole(&git.join(file), MAX_CONFIG)
+            .and_then(|bytes| worktree(&String::from_utf8_lossy(&bytes)))
+            .is_some_and(|named| is_same(&git.join(named), top))
+    })
+}
+
 /// git_folder is the folder top's `.git` is or names. A linked worktree's
 /// and a submodule's `.git` is a file that names it; it is followed only
-/// where that folder names top back, so that a file in a project cannot
-/// pass another folder off as its repository.
+/// where that folder names top back (names_back), so that a file in a
+/// project cannot pass another folder off as its repository.
 fn git_folder(top: &Path) -> Option<PathBuf> {
     let dot = top.join(".git");
     let meta = fs::symlink_metadata(&dot).ok()?;
@@ -115,8 +156,7 @@ fn git_folder(top: &Path) -> Option<PathBuf> {
         return dot.join("HEAD").is_file().then_some(dot);
     }
     let git = top.join(read_line(&dot)?.strip_prefix("gitdir: ")?);
-    let back = git.join(read_line(&git.join("gitdir"))?);
-    (fs::canonicalize(back).ok()? == fs::canonicalize(&dot).ok()?).then_some(git)
+    names_back(&git, top).then_some(git)
 }
 
 fn is_commit(s: &str) -> bool {

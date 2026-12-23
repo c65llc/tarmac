@@ -216,6 +216,53 @@ fn a_linked_worktree_is_followed_only_where_it_is_named_back() {
 }
 
 #[test]
+fn a_submodule_is_followed_only_where_it_is_named_back() {
+    let theirs = Folder::repository();
+    theirs.put("docs/a.md", "one");
+    theirs.git(&["add", "."]);
+    theirs.git(&["commit", "-qm", "one"]);
+    let f = Folder::repository();
+    f.git(&[
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "--quiet",
+        "add",
+        &plain(&theirs.0).to_string_lossy(),
+        "libs/theirs",
+    ]);
+    let module = f.0.join("libs/theirs");
+    assert_eq!(
+        find(&module).and_then(|r| r.head()),
+        Some(theirs.git(&["rev-parse", "HEAD"]))
+    );
+    assert_eq!(
+        f.held("libs/theirs/docs", &["a.md", "b.md"]),
+        [Held::Saved, Held::Untracked]
+    );
+    // A folder beside it that copies the pointer is not that submodule.
+    f.put(
+        "libs/copy/.git",
+        &fs::read_to_string(module.join(".git")).unwrap(),
+    );
+    assert_eq!(find(&f.0.join("libs/copy")), None);
+}
+
+#[test]
+fn the_worktree_is_read_from_the_core_section_alone() {
+    for (config, named) in [
+        ("[core]\n\tworktree = ../../a b\n", Some("../../a b")),
+        ("[CORE]\nWorkTree=\"C:\\\\a \\\"b\"\n", Some("C:\\a \"b")),
+        ("[core]\n\tworktree = a\n\tworktree = b\n", Some("b")),
+        ("[core]\n\tbare = false\n[other]\n\tworktree = a\n", None),
+        ("[core \"x\"]\n\tworktree = a\n", None),
+        ("", None),
+    ] {
+        assert_eq!(worktree(config).as_deref(), named, "{config}");
+    }
+}
+
+#[test]
 fn a_folder_outside_git_is_said_to_be() {
     let f = Folder::new();
     f.put("a", "one");
