@@ -180,11 +180,10 @@ fn private_dir(dir: &Path) -> io::Result<()> {
     builder.create(dir)
 }
 
-/// private is the options for a file only the user's account may read.
-fn private() -> OpenOptions {
-    let mut options = OpenOptions::new();
+/// private has options make only files the user's account alone may read.
+fn private(options: &mut OpenOptions) -> &mut OpenOptions {
     #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    std::os::unix::fs::OpenOptionsExt::mode(options, 0o600);
     options
 }
 
@@ -192,7 +191,7 @@ fn private() -> OpenOptions {
 fn replace(path: &Path, bytes: &[u8], sync: bool) -> io::Result<()> {
     let beside = path.with_extension(format!("tmp{}", std::process::id()));
     let written = (|| {
-        let mut file = private()
+        let mut file = private(&mut OpenOptions::new())
             .write(true)
             .create(true)
             .truncate(true)
@@ -262,7 +261,7 @@ impl Store {
     }
 
     fn append(&self, line: &Line) -> io::Result<()> {
-        let mut log = private()
+        let mut log = private(&mut OpenOptions::new())
             .read(true)
             .append(true)
             .create(true)
@@ -491,7 +490,7 @@ impl History {
         }
         let dir = self.project_dir(root);
         private_dir(&dir)?;
-        let held = private()
+        let held = private(&mut OpenOptions::new())
             .write(true)
             .create(true)
             .truncate(false)
