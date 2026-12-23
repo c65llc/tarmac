@@ -532,7 +532,20 @@ pub fn version_text(root: &Path, path: &str, commit: &str) -> Result<Option<Stri
         return Err("git no longer has that commit".to_string());
     }
     let Ok(size) = run(root, &["cat-file", "-s", &object]) else {
-        return Ok(None);
+        // Not there in that commit, or there and left out of this clone.
+        let whole = format!("{}{path}", repo.prefix);
+        let listed = run(
+            root,
+            &["ls-tree", "-z", "--full-tree", commit, "--", &whole],
+        )?;
+        if listed.is_empty() {
+            return Ok(None);
+        }
+        // The app never fetches; git does, for a text it is asked to show.
+        return Err(format!(
+            "this clone does not have that version's text; run git show \"{}:{whole}\" in a terminal to fetch it, then try again",
+            &commit[..12]
+        ));
     };
     let size = String::from_utf8_lossy(&size).trim().parse::<u64>();
     if size.map_or(true, |s| s > MAX_TEXT) {

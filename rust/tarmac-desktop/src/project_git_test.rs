@@ -320,6 +320,24 @@ fn a_files_versions_are_its_commits() {
     }
 }
 
+/// A clone can leave out texts until they are wanted, and this app doesn't fetch.
+#[test]
+fn a_version_git_does_not_have_here_is_not_a_deletion() {
+    let f = Folder::repository();
+    let project = f.0.join("app");
+    f.put("app/a[1].md", "one\n");
+    f.git(&["add", "."]);
+    f.git(&["commit", "-qm", "First"]);
+    let commit = versions(&project, "a[1].md").unwrap()[0].commit.clone();
+    assert_eq!(version_text(&project, "a1.md", &commit), Ok(None));
+    // The name git gives "one\n".
+    let blob =
+        f.0.join(".git/objects/56/26abf0f72e58d7a153368ba57db4c673c0e171");
+    fs::rename(&blob, f.0.join("away")).unwrap();
+    let why = version_text(&project, "a[1].md", &commit).unwrap_err();
+    assert!(why.contains("git show \""), "{why}");
+}
+
 /// A repository's own configuration can name programs for git to run.
 #[cfg(unix)]
 #[test]
