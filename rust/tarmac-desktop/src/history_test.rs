@@ -432,3 +432,27 @@ fn only_a_file_the_app_created_and_nothing_changed_may_be_deleted() {
     f.put("new", None);
     assert!(created.may_delete(&new), "deleting it again does nothing");
 }
+
+/// A file's name is on the disk only once its folder is synced as well.
+#[cfg(unix)]
+#[test]
+fn the_folders_of_a_save_are_synced_before_it() {
+    let f = Fixture::new();
+    f.put("a.md", Some("one"));
+    SYNCED.take();
+    f.begin(&[("a.md", Some("two"))], 1).unwrap();
+    let synced = SYNCED.take();
+    let kept = f.history.project_dir(&f.root);
+    let one = hash("one");
+    for dir in [
+        f.top.clone(),
+        f.top.join("data"),
+        f.top.join("data/history"),
+        kept.join("blobs").join(&one[..2]),
+        kept.join("blobs"),
+        kept.clone(),
+    ] {
+        assert!(synced.contains(&dir), "{} in {synced:?}", dir.display());
+    }
+    assert_eq!(synced.last(), Some(&kept), "after the log is made");
+}

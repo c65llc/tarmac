@@ -171,13 +171,36 @@ fn bad(what: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, what.into())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The folders [`sync_dir`] was asked for: no test can stop the computer.
+    static SYNCED: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// sync_dir puts the names in dir on the disk: a file synced or renamed may
+/// be gone after a power cut without it. Some disks can't, and a text that
+/// is kept there is still better than none. Windows has no such call.
+fn sync_dir(dir: &Path) {
+    #[cfg(test)]
+    SYNCED.with_borrow_mut(|s| s.push(dir.to_path_buf()));
+    #[cfg(unix)]
+    let _ = File::open(dir).and_then(|d| d.sync_all());
+    #[cfg(not(unix))]
+    let _ = dir;
+}
+
 /// private_dir makes dir and what is above it, for the user's account alone.
 fn private_dir(dir: &Path) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(dir)
+    let made: Vec<&Path> = dir.ancestors().take_while(|d| !d.exists()).collect();
+    builder.create(dir)?;
+    for parent in made.iter().rev().filter_map(|d| d.parent()) {
+        sync_dir(parent);
+    }
+    Ok(())
 }
 
 /// private has options make only files the user's account alone may read.
@@ -201,7 +224,11 @@ fn replace(path: &Path, bytes: &[u8], sync: bool) -> io::Result<()> {
             file.sync_data()?;
         }
         drop(file);
-        fs::rename(&beside, path)
+        fs::rename(&beside, path)?;
+        if let Some(dir) = path.parent().filter(|_| sync) {
+            sync_dir(dir);
+        }
+        Ok(())
     })();
     if written.is_err() {
         let _ = fs::remove_file(&beside);
@@ -247,6 +274,11 @@ impl Store {
             }
             replace(&path, text.as_bytes(), sync)?;
         }
+        if sync {
+            // Another window may have made these and not synced them yet.
+            sync_dir(&self.dir.join("blobs"));
+            sync_dir(&self.dir);
+        }
         Ok(hash)
     }
 
@@ -270,7 +302,8 @@ impl Store {
         let mut bytes = serde_json::to_vec(line)?;
         bytes.push(b'\n');
         // A line cut short, by a computer that stopped, is closed off first.
-        if log.seek(SeekFrom::End(0))? > 0 {
+        let is_new = log.seek(SeekFrom::End(0))? == 0;
+        if !is_new {
             log.seek(SeekFrom::End(-1))?;
             let mut last = [0];
             log.read_exact(&mut last)?;
@@ -279,7 +312,11 @@ impl Store {
             }
         }
         log.write_all(&bytes)?;
-        log.sync_data()
+        log.sync_data()?;
+        if is_new {
+            sync_dir(&self.dir);
+        }
+        Ok(())
     }
 
     fn next_id(&self) -> u64 {
