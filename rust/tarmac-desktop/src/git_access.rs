@@ -226,13 +226,12 @@ mod tests {
     };
 
     fn dir() -> PathBuf {
+        // Counted, not timed: two tests can start within one tick of the clock.
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let d = std::env::temp_dir().join(format!(
             "tarmac-git-access-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         fs::create_dir_all(&d).unwrap();
         d
