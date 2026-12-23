@@ -3,11 +3,13 @@
 #
 # The desktop shell code the three uijig apps share: the updater
 # (src/update.rs), the menu bar (src/menu.rs), the Git access setting
-# (src/git_access.rs) and where the app runs, with moving it to Applications
-# on macOS (src/relocate.rs). The Tauri crates are the versions all three apps pin;
-# they are caret requirements here, not exact pins, so each app's own exact
-# pin and Cargo.lock decide what is built and an app can move to a newer
-# patch on its own. Raise the minimum here when the code needs a newer one.
+# (src/git_access.rs), the versions kept of a project's files
+# (src/history.rs), what git has of them (src/project_git.rs) and where the
+# app runs, with moving it to Applications on macOS (src/relocate.rs). The
+# Tauri crates are the versions all three apps pin; they are caret
+# requirements here, not exact pins, so each app's own exact pin and
+# Cargo.lock decide what is built and an app can move to a newer patch on
+# its own. Raise the minimum here when the code needs a newer one.
 [package]
 name = "tarmac-desktop"
 version = "0.0.0"
@@ -23,3 +25,5 @@ tauri-plugin-updater = "2.14.1"
 dirs = "7.0.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+sha1 = "0.10.7"
+sha2 = "0.10.9"

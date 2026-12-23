@@ -154,6 +154,23 @@ fn yes() -> bool {
     true
 }
 
+/// What the app's own Undo and Redo would do, as the page last said
+/// ("Rename Token"); none for plain Undo and Redo.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct UndoLabels {
+    pub undo: Option<String>,
+    pub redo: Option<String>,
+}
+
+/// undo_label is Undo or Redo with the name of the step it would take.
+fn undo_label(verb: &str, step: Option<&str>) -> String {
+    match step.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(step) => format!("{verb} {}", menu_label(step)),
+        None => verb.to_string(),
+    }
+}
+
 /// What menu-command carries.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Picked {
@@ -321,8 +338,14 @@ fn help_entries(app: &App) -> Vec<Entry> {
 }
 
 /// layout is the menu bar on os (as std::env::consts::OS names it), for
-/// the recent list and the page's commands given.
-pub fn layout(app: &App, os: &str, recents: &[Recent], commands: &[Command]) -> Vec<Top> {
+/// the recent list, the page's commands and what Undo and Redo would do.
+pub fn layout(
+    app: &App,
+    os: &str,
+    recents: &[Recent],
+    commands: &[Command],
+    undoing: &UndoLabels,
+) -> Vec<Top> {
     let mac = os == "macos";
     let check = item(ID_CHECK, "Check for Updates…", None);
     let install = item(ID_INSTALL_CLI, "Install Command Line Tools…", None);
@@ -384,8 +407,16 @@ pub fn layout(app: &App, os: &str, recents: &[Recent], commands: &[Command]) -> 
             "Shift+CmdOrCtrl+Z"
         };
         vec![
-            item(ID_UNDO, "Undo", Some("CmdOrCtrl+Z")),
-            item(ID_REDO, "Redo", Some(redo)),
+            item(
+                ID_UNDO,
+                &undo_label("Undo", undoing.undo.as_deref()),
+                Some("CmdOrCtrl+Z"),
+            ),
+            item(
+                ID_REDO,
+                &undo_label("Redo", undoing.redo.as_deref()),
+                Some(redo),
+            ),
         ]
     } else if os == "linux" {
         Vec::new()
@@ -525,6 +556,49 @@ fn about_build() -> Option<String> {
     cfg!(target_os = "macos").then(String::new)
 }
 
+/// set_undo_labels names the app's own Undo and Redo by what they would do.
+/// It changes the two items where they are, so a menu that is open stays so;
+/// an app without its own (App::own_undo) has none, and nothing happens. A
+/// menu built later has the names too.
+pub fn set_undo_labels<R: Runtime>(handle: &AppHandle<R>, labels: UndoLabels) {
+    let items = [
+        (ID_UNDO, undo_label("Undo", labels.undo.as_deref())),
+        (ID_REDO, undo_label("Redo", labels.redo.as_deref())),
+    ];
+    if handle.try_state::<Undoing>().is_none() {
+        handle.manage(Undoing::default());
+    }
+    *handle
+        .state::<Undoing>()
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = labels;
+    let Some(menu) = handle.menu() else { return };
+    for sub in menu.items().unwrap_or_default() {
+        let Some(sub) = sub.as_submenu() else {
+            continue;
+        };
+        for (id, label) in &items {
+            if let Some(item) = sub.get(*id) {
+                if let Some(Err(e)) = item.as_menuitem().map(|i| i.set_text(label)) {
+                    eprintln!("could not rename {id} in the menu: {e}");
+                }
+            }
+        }
+    }
+}
+
+/// The Undo and Redo names as the page last sent them, kept as Tauri state.
+#[derive(Debug, Default)]
+struct Undoing(Mutex<UndoLabels>);
+
+fn undo_labels_now<R: Runtime>(handle: &AppHandle<R>) -> UndoLabels {
+    handle
+        .try_state::<Undoing>()
+        .map(|s| s.0.lock().unwrap_or_else(|e| e.into_inner()).clone())
+        .unwrap_or_default()
+}
+
 /// The page's commands as it last sent them, kept as Tauri state.
 #[derive(Debug, Default)]
 pub struct Commands(Mutex<Vec<Command>>);
@@ -640,7 +714,13 @@ pub fn build<R: Runtime>(
 ) -> tauri::Result<Menu<R>> {
     let menu = Menu::new(handle)?;
     let commands = commands_now(handle);
-    for top in layout(app, std::env::consts::OS, recents, &commands) {
+    for top in layout(
+        app,
+        std::env::consts::OS,
+        recents,
+        &commands,
+        &undo_labels_now(handle),
+    ) {
         let sub = Submenu::new(handle, &top.title, true)?;
         for e in &top.entries {
             sub.append(make(handle, app, e)?.as_ref())?;
@@ -776,7 +856,7 @@ mod tests {
 
     #[test]
     fn macos_has_the_standard_menus_in_order() {
-        let tops = layout(&APP, "macos", &[], &all());
+        let tops = layout(&APP, "macos", &[], &all(), &UndoLabels::default());
         assert_eq!(
             titles(&tops),
             ["Tool", "File", "Edit", "View", "Project", "Window", "Help"]
@@ -841,7 +921,7 @@ mod tests {
     #[test]
     fn windows_and_linux_keep_settings_and_quit_in_file_and_the_rest_in_help() {
         for os in ["windows", "linux"] {
-            let tops = layout(&APP, os, &[], &all());
+            let tops = layout(&APP, os, &[], &all(), &UndoLabels::default());
             let window = if os == "windows" {
                 vec!["Window"]
             } else {
@@ -879,7 +959,7 @@ mod tests {
 
     #[test]
     fn linux_shows_no_item_gtk_would_grey_out_for_good() {
-        let tops = layout(&APP, "linux", &[], &all());
+        let tops = layout(&APP, "linux", &[], &all(), &UndoLabels::default());
         assert_eq!(
             ids(top(&tops, "Edit")),
             ["Cut", "Copy", "Paste", "SelectAll", "-", "command:find"]
@@ -888,16 +968,16 @@ mod tests {
         assert_eq!(quit, Some(&item(ID_QUIT, "Quit", Some("CmdOrCtrl+Q"))));
         assert_eq!(action(&APP, ID_QUIT), Some(Action::Quit));
         for os in ["macos", "windows"] {
-            let tops = layout(&APP, os, &[], &all());
+            let tops = layout(&APP, os, &[], &all(), &UndoLabels::default());
             assert_eq!(ids(top(&tops, "Edit"))[..2], ["Undo", "Redo"], "{os}");
         }
     }
 
     #[test]
     fn a_page_with_no_commands_yet_has_no_view_or_project_menu_off_macos() {
-        let tops = layout(&APP, "linux", &[], &[]);
+        let tops = layout(&APP, "linux", &[], &[], &UndoLabels::default());
         assert_eq!(titles(&tops), ["File", "Edit", "Help"]);
-        let tops = layout(&APP, "macos", &[], &[]);
+        let tops = layout(&APP, "macos", &[], &[], &UndoLabels::default());
         assert_eq!(
             titles(&tops),
             ["Tool", "File", "Edit", "View", "Window", "Help"]
@@ -911,7 +991,7 @@ mod tests {
             ..APP
         };
         for os in ["macos", "linux", "windows"] {
-            let tops = layout(&app, os, &[], &[]);
+            let tops = layout(&app, os, &[], &[], &UndoLabels::default());
             let edit = top(&tops, "Edit");
             assert_eq!(edit[0], item(ID_UNDO, "Undo", Some("CmdOrCtrl+Z")), "{os}");
             let redo = if os == "windows" {
@@ -926,6 +1006,25 @@ mod tests {
     }
 
     #[test]
+    fn own_undo_names_the_step_it_would_take() {
+        let app = App {
+            own_undo: true,
+            ..APP
+        };
+        let undoing = UndoLabels {
+            undo: Some("Rename Token".to_string()),
+            redo: Some(" ".to_string()),
+        };
+        let tops = layout(&app, "macos", &[], &[], &undoing);
+        let edit = top(&tops, "Edit");
+        assert_eq!(
+            edit[0],
+            item(ID_UNDO, "Undo Rename Token", Some("CmdOrCtrl+Z"))
+        );
+        assert_eq!(edit[1], item(ID_REDO, "Redo", Some("Shift+CmdOrCtrl+Z")));
+    }
+
+    #[test]
     fn open_recent_lists_the_recent_projects_or_says_there_are_none() {
         let recents = [
             Recent {
@@ -937,7 +1036,7 @@ mod tests {
                 name: "c".to_string(),
             },
         ];
-        let tops = layout(&APP, "macos", &recents, &[]);
+        let tops = layout(&APP, "macos", &recents, &[], &UndoLabels::default());
         let Entry::Submenu { items, .. } = &top(&tops, "File")[1] else {
             panic!("no Open Recent")
         };
@@ -949,7 +1048,7 @@ mod tests {
                 path: "/w/a & b".to_string()
             }))
         );
-        let tops = layout(&APP, "macos", &[], &[]);
+        let tops = layout(&APP, "macos", &[], &[], &UndoLabels::default());
         let Entry::Submenu { items, .. } = &top(&tops, "File")[1] else {
             panic!("no Open Recent")
         };
@@ -967,7 +1066,7 @@ mod tests {
         c.separator = true;
         c.checked = Some(true);
         c.label = "Tom & Jerry\n".to_string();
-        let tops = layout(&APP, "linux", &[], &[a, b, c]);
+        let tops = layout(&APP, "linux", &[], &[a, b, c], &UndoLabels::default());
         let project = top(&tops, "Project");
         assert_eq!(ids(project), ["command:a", "command:b", "-", "command:c"]);
         assert_eq!(
@@ -990,7 +1089,7 @@ mod tests {
         let many: Vec<Command> = (0..COMMANDS_MAX + 5)
             .map(|i| cmd(&format!("c{i}"), Group::Project))
             .collect();
-        let tops = layout(&APP, "linux", &[], &many);
+        let tops = layout(&APP, "linux", &[], &many, &UndoLabels::default());
         assert_eq!(top(&tops, "Project").len(), COMMANDS_MAX);
     }
 

@@ -7,6 +7,8 @@
 //! only a few lines of its own.
 
 pub mod git_access;
+pub mod history;
 pub mod menu;
+pub mod project_git;
 pub mod relocate;
 pub mod update;
