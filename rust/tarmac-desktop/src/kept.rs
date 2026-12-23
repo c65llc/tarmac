@@ -99,7 +99,8 @@ impl Kept {
     }
 
     /// may_delete reports whether the app created path, one of root's
-    /// files, and it still holds what the app wrote there.
+    /// files, and it still holds what the app wrote there, or nothing is
+    /// there to delete.
     pub fn may_delete(&self, root: &Path, path: &str) -> bool {
         self.created.may_delete(&root.join(path))
     }

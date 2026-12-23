@@ -338,6 +338,20 @@ fn a_text_that_was_altered_is_refused() {
     assert!(f.history.texts(&f.root, 99).is_err());
 }
 
+/// The text before a save is what a lost save is put back from, so what an
+/// earlier, unsynced write may have left of it is not relied on.
+#[test]
+fn a_save_stores_the_text_before_it_again_though_it_was_seen_already() {
+    let f = Fixture::new();
+    f.put("a", Some("1"));
+    f.sync(&["a"], Cause::Opened, None, T);
+    let name = hash("1");
+    let blobs = f.history.project_dir(&f.root).join("blobs");
+    fs::write(blobs.join(&name[..2]).join(&name[2..]), "").unwrap();
+    let id = f.save(&[("a", Some("2"))], T + 1);
+    assert_eq!(f.history.texts(&f.root, id).unwrap().before["a"], some("1"));
+}
+
 #[test]
 fn projects_are_apart_and_clear_forgets_them_all() {
     let f = Fixture::new();
@@ -415,4 +429,6 @@ fn only_a_file_the_app_created_and_nothing_changed_may_be_deleted() {
     assert!(created.may_delete(&new));
     created.wrote(&new, true, None);
     assert!(!created.may_delete(&new));
+    f.put("new", None);
+    assert!(created.may_delete(&new), "deleting it again does nothing");
 }

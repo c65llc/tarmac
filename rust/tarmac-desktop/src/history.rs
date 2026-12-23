@@ -236,11 +236,12 @@ impl Store {
         self.dir.join("blobs").join(&hash[..2]).join(&hash[2..])
     }
 
-    /// keep stores text and gives its hash.
+    /// keep stores text and gives its hash. With sync, the text is on the
+    /// disk once it returns: one stored before may not be, so it is written again.
     fn keep(&self, text: &str, sync: bool) -> io::Result<String> {
         let hash = hash(text);
         let path = self.blob(&hash);
-        if !path.exists() {
+        if sync || !path.exists() {
             if let Some(parent) = path.parent() {
                 private_dir(parent)?;
             }
@@ -748,8 +749,12 @@ impl Created {
     }
 
     /// may_delete reports whether the app created path, and it still holds
-    /// what the app wrote.
+    /// what the app wrote; or nothing is there, as when a save that deleted
+    /// it is made again because the rest of it failed.
     pub fn may_delete(&self, path: &Path) -> bool {
+        if fs::symlink_metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+            return true;
+        }
         let Some(wrote) = self.held().get(path).cloned() else {
             return false;
         };
