@@ -68,11 +68,16 @@ impl Kept {
             .keys()
             .map(|path| (path, !matches!(read(path), Ok(None))))
             .collect();
-        let step = if kept.is_empty() {
+        // Held to the end, so that a look at the project waits for the save.
+        let begun = if kept.is_empty() {
             None
         } else {
             self.history
-                .begin(root, &about.label, &kept, read, now())
+                .saving(root)
+                .and_then(|held| {
+                    let step = self.history.begin(root, &about.label, &kept, read, now())?;
+                    Ok(step.map(|id| (held, id)))
+                })
                 .unwrap_or_else(|e| self.log("could not keep the texts before a save", &e))
         };
         let result = write();
@@ -84,7 +89,7 @@ impl Kept {
                     .wrote(&root.join(path), existed, text.as_deref());
             }
         }
-        if let Some(id) = step {
+        if let Some((_held, id)) = begun {
             if let Err(e) = self.history.finish(root, id, read) {
                 self.log::<()>("could not keep the texts after a save", &e);
             }

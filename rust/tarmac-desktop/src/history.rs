@@ -475,14 +475,8 @@ impl History {
         self.dir.join(&hash(&root.to_string_lossy())[..32])
     }
 
-    /// with opens root's store for one use at a time, this app's other
-    /// windows included.
-    fn with<T>(
-        &self,
-        root: &Path,
-        use_store: impl FnOnce(&mut Store) -> io::Result<T>,
-    ) -> io::Result<T> {
-        let _one = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+    /// folder is root's store, made when there is none.
+    fn folder(&self, root: &Path) -> io::Result<PathBuf> {
         if self.dir.as_os_str().is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
@@ -491,6 +485,37 @@ impl History {
         }
         let dir = self.project_dir(root);
         private_dir(&dir)?;
+        Ok(dir)
+    }
+
+    /// saves opens the file whose lock says a save of root is under way.
+    fn saves(&self, root: &Path) -> io::Result<File> {
+        private(&mut OpenOptions::new())
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.folder(root)?.join("saving"))
+    }
+
+    /// saving is held from before [`History::begin`] until after
+    /// [`History::finish`], so that [`History::sync`], in any window, waits
+    /// for the save rather than take it for one that was cut short. The
+    /// system lets go of it when the app ends, however it ends.
+    pub fn saving(&self, root: &Path) -> io::Result<File> {
+        let held = self.saves(root)?;
+        held.lock_shared()?;
+        Ok(held)
+    }
+
+    /// with opens root's store for one use at a time, this app's other
+    /// windows included.
+    fn with<T>(
+        &self,
+        root: &Path,
+        use_store: impl FnOnce(&mut Store) -> io::Result<T>,
+    ) -> io::Result<T> {
+        let _one = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = self.folder(root)?;
         let held = private(&mut OpenOptions::new())
             .write(true)
             .create(true)
@@ -606,6 +631,9 @@ impl History {
         now: u64,
         most: u64,
     ) -> io::Result<()> {
+        // With no save under way, a step still open is one that was cut short.
+        let no_saves = self.saves(root)?;
+        no_saves.lock()?;
         self.with(root, |store| {
             let open: Vec<u64> = store
                 .steps

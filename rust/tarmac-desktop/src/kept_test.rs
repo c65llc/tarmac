@@ -119,6 +119,35 @@ fn a_file_a_failed_write_never_made_is_not_the_apps() {
 }
 
 #[test]
+fn a_look_at_the_project_during_a_save_waits_for_it() {
+    let f = Fixture::new(false, true);
+    f.save("a.md", Some("one"), true);
+    let about = About {
+        label: "Second".into(),
+        kept: vec!["a.md".into()],
+    };
+    let changes = BTreeMap::from([("a.md".to_string(), Some("two".to_string()))]);
+    std::thread::scope(|threads| {
+        let result: io::Result<()> =
+            f.kept.write(&f.root, &about, &changes, &|p| f.read(p), || {
+                let look = threads.spawn(|| {
+                    f.kept
+                        .sync(&f.root, &["a.md".into()], &Cause::Changed, &|p| f.read(p))
+                });
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                assert!(!look.is_finished(), "it waits");
+                fs::write(f.root.join("a.md"), "two")
+            });
+        result.unwrap();
+    });
+    let steps = f.kept.steps(&f.root).unwrap();
+    let labels: Vec<&str> = steps.iter().map(|s| s.label.as_str()).collect();
+    assert_eq!(labels, ["Second", "Edit"]);
+    let texts = f.kept.texts(&f.root, steps[0].id).unwrap();
+    assert_eq!(texts.before["a.md"].as_deref(), Some("one"));
+}
+
+#[test]
 fn a_save_works_with_no_folder_for_history_and_the_rest_says_why() {
     let f = Fixture::new(false, false);
     f.save("a.md", Some("one"), true);
