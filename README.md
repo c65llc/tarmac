@@ -7,7 +7,7 @@ then each app picks it up by moving its pin.
 
 | Path | What it holds | Who uses it |
 | --- | --- | --- |
-| `rust/tarmac-desktop` | The desktop shell's shared Rust: the updater (`update`), the menu bar (`menu`), the app-wide Git access setting (`git_access`), the versions the app keeps of a project's files (`history`), what git has of them (`project_git`) and where the app runs, with moving it to Applications on macOS (`relocate`) | The three Tauri apps |
+| `rust/tarmac-desktop` | The desktop shell's shared Rust: the updater (`update`), the menu bar (`menu`), the app-wide Git access setting (`git_access`), the versions the app keeps of a project's files (`history`), what git has of them (`project_git`), both behind one door for the apps (`kept`) and where the app runs, with moving it to Applications on macOS (`relocate`) | The three Tauri apps |
 
 More moves here over time: the rest of the desktop shell, the web app's
 shared chrome and agent panel, shared Go packages, website components and
