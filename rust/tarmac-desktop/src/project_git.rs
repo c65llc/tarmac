@@ -434,6 +434,9 @@ fn plain(path: &Path) -> PathBuf {
     }
 }
 
+/// What [`run`] says of a git that failed and printed nothing.
+const NOT_SAID: &str = "it did not say why";
+
 /// run runs git in root and gives what it printed, or why it failed.
 fn run(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let git = binary().ok_or("git is not installed, or is not on this app's PATH")?;
@@ -465,7 +468,7 @@ fn run(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let line: String = said
         .lines()
         .next()
-        .unwrap_or("it did not say why")
+        .unwrap_or(NOT_SAID)
         .chars()
         .take(300)
         .collect();
@@ -477,7 +480,13 @@ fn run(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
 pub fn versions(root: &Path, path: &str) -> Result<Vec<Version>, String> {
     let repo = find(root).ok_or("this project is not in a git repository")?;
     if repo.head().is_none() {
-        return Ok(Vec::new());
+        // Either there is no commit yet, or git keeps its refs in a way only
+        // git reads. Asked quietly, git fails without a word for the first.
+        match run(root, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]) {
+            Ok(_) => {}
+            Err(e) if e.ends_with(NOT_SAID) => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        }
     }
     let out = run(
         root,

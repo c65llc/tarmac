@@ -263,6 +263,22 @@ fn the_worktree_is_read_from_the_core_section_alone() {
 }
 
 #[test]
+fn versions_are_listed_where_only_git_can_read_the_branch() {
+    let f = Folder::repository();
+    f.put("a.md", "one\n");
+    f.git(&["add", "."]);
+    f.git(&["commit", "-qm", "First"]);
+    // HEAD names a branch that is another name for main.
+    f.git(&["symbolic-ref", "refs/heads/alias", "refs/heads/main"]);
+    f.git(&["symbolic-ref", "HEAD", "refs/heads/alias"]);
+    assert_eq!(find(&f.0).unwrap().head(), None, "not read here");
+    assert_eq!(versions(&f.0, "a.md").unwrap().len(), 1);
+    // A HEAD git cannot read either is not a branch without commits.
+    f.put(".git/HEAD", "nonsense");
+    assert!(versions(&f.0, "a.md").is_err());
+}
+
+#[test]
 fn a_folder_outside_git_is_said_to_be() {
     let f = Folder::new();
     f.put("a", "one");
